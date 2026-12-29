@@ -6,3 +6,4 @@ lizard>=1.17.13
 ruff>=0.6.0
 semgrep>=1.95.0
 pytest>=8.3.0
+pytest-cov>=5.0.0

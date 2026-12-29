@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import PurePosixPath
 from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
@@ -10,6 +11,8 @@ from pydantic import BaseModel, Field, field_validator
 _GITHUB_URL_RE = re.compile(
     r"^https://(?:www\.)?github\.com/([A-Za-z0-9_.\-]+)/([A-Za-z0-9_.\-]+)(?:\.git)?/?$"
 )
+_BLOCKED_PATCH_PREFIXES = (".git/", ".github/workflows/")
+_BLOCKED_PATCH_BASENAMES = (".env", ".env.local", ".env.production")
 
 
 class RepoToolArgs(BaseModel):
@@ -23,6 +26,10 @@ class RepoToolArgs(BaseModel):
         default=None,
         max_length=128,
         description="Optional branch or tag name to check out.",
+    )
+    with_coverage: bool = Field(
+        default=True,
+        description="When running Python tests, collect line coverage metrics via pytest-cov.",
     )
 
     @field_validator("repo_url")
@@ -47,6 +54,39 @@ class RepoToolArgs(BaseModel):
         if cleaned.startswith("-") or any(ch in cleaned for ch in (" ", ";", "&", "|", "`", "$")):
             raise ValueError(f"Invalid git branch/ref: '{value}'")
         return cleaned
+
+
+class PatchFile(BaseModel):
+    """A proposed new or modified file overlaid onto the cloned repository for verification."""
+
+    path: str = Field(..., min_length=1, max_length=256, description="Relative path inside the repository.")
+    content: str = Field(..., description="Full text content of the proposed file.")
+
+    @field_validator("path")
+    @classmethod
+    def validate_safe_relative_path(cls, value: str) -> str:
+        cleaned = value.strip().lstrip("/")
+        if not cleaned:
+            raise ValueError("Patch file path cannot be empty.")
+        posix = PurePosixPath(cleaned)
+        if posix.is_absolute() or ".." in posix.parts:
+            raise ValueError(f"Unsafe patch file path (path traversal refused): '{value}'")
+        lower = cleaned.lower()
+        if any(lower.startswith(prefix) for prefix in _BLOCKED_PATCH_PREFIXES):
+            raise ValueError(f"Modifying protected path '{value}' is not permitted.")
+        if posix.name.lower() in _BLOCKED_PATCH_BASENAMES or lower.endswith((".pem", ".key")):
+            raise ValueError(f"Modifying secret/env file '{value}' is not permitted.")
+        return cleaned
+
+
+class VerifyPatchArgs(RepoToolArgs):
+    """Arguments accepted by `verify_patch_and_tests`."""
+
+    files: list[PatchFile] = Field(
+        default_factory=list,
+        max_length=20,
+        description="List of proposed test files and/or bug-fix files to overlay before running tests.",
+    )
 
 
 class ToolExecutionRequest(BaseModel):

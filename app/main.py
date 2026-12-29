@@ -1,4 +1,4 @@
-"""FastAPI server for the isolated Sandbox MCP service (Static Analysis & Test Execution)."""
+"""FastAPI server for the isolated Sandbox MCP service (Static Analysis, Tests & Patch Verification)."""
 
 from __future__ import annotations
 
@@ -10,10 +10,15 @@ from typing import Any
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 
 from app.config import Settings, get_settings
-from app.schemas import RepoToolArgs, ToolExecutionRequest, ToolExecutionResponse
+from app.schemas import (
+    RepoToolArgs,
+    ToolExecutionRequest,
+    ToolExecutionResponse,
+    VerifyPatchArgs,
+)
 from app.services.git_clone import RepoCloneError, cloned_repository
 from app.services.static_analyzer import analyze_repository
-from app.services.test_runner import run_tests_in_repository
+from app.services.test_runner import apply_patch_and_run_tests, run_tests_in_repository
 
 logging.basicConfig(
     level=logging.INFO,
@@ -36,16 +41,26 @@ REGISTERED_TOOLS: list[dict[str, Any]] = [
         "name": "run_repository_tests",
         "description": (
             "Clones a GitHub repository into a sanitized sandbox, auto-detects the language/test "
-            "framework (Python, JS/TS, Go, C/C++), executes the test suite, and returns results."
+            "framework (Python, JS/TS, Go, C/C++), executes the test suite with coverage metrics, "
+            "and returns structured pass/fail results."
         ),
         "parameters": RepoToolArgs.model_json_schema(),
+    },
+    {
+        "name": "verify_patch_and_tests",
+        "description": (
+            "Clones a GitHub repository into an ephemeral sandbox, overlays proposed new test files "
+            "and/or bug-fix patches, executes the full test suite with coverage, and reports "
+            "whether every test passes before proposing changes to the user."
+        ),
+        "parameters": VerifyPatchArgs.model_json_schema(),
     },
 ]
 
 app = FastAPI(
     title="Sandbox MCP Server",
-    version="1.0.0",
-    description="Isolated multi-language static analysis and test execution MCP server.",
+    version="1.1.0",
+    description="Isolated multi-language static analysis, test execution, and patch verification MCP server.",
 )
 
 
@@ -75,14 +90,17 @@ async def execute_tool(
     settings: Settings = Depends(get_settings),
 ) -> ToolExecutionResponse:
     tool_name = request.name.strip()
-    if tool_name not in {"run_static_analysis", "run_repository_tests"}:
+    if tool_name not in {"run_static_analysis", "run_repository_tests", "verify_patch_and_tests"}:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Unknown tool '{tool_name}'.",
         )
 
     try:
-        args = RepoToolArgs.model_validate(request.arguments)
+        if tool_name == "verify_patch_and_tests":
+            args: RepoToolArgs = VerifyPatchArgs.model_validate(request.arguments)
+        else:
+            args = RepoToolArgs.model_validate(request.arguments)
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
@@ -98,8 +116,20 @@ async def execute_tool(
         ) as repo_dir:
             if tool_name == "run_static_analysis":
                 result = analyze_repository(repo_dir, settings)
+            elif tool_name == "verify_patch_and_tests":
+                assert isinstance(args, VerifyPatchArgs)
+                result = apply_patch_and_run_tests(
+                    repo_dir,
+                    args.files,
+                    settings,
+                    with_coverage=args.with_coverage,
+                )
             else:
-                result = run_tests_in_repository(repo_dir, settings)
+                result = run_tests_in_repository(
+                    repo_dir,
+                    settings,
+                    with_coverage=args.with_coverage,
+                )
             return {"repo_url": args.repo_url, "branch": args.branch, **result}
 
     try:
