@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from app.config import Settings
-from app.schemas import PatchFile, RepoToolArgs
+from app.schemas import DevOpsPatchFile, PatchFile, RepoToolArgs
+from app.services.devops_validator import validate_devops_repository
 from app.services.static_analyzer import analyze_repository
 from app.services.test_runner import (
     _parse_jacoco_xml,
@@ -251,3 +252,117 @@ class PricingTest {
     assert patched["exit_code"] == 0
     assert "coverage" in patched
     assert patched["coverage"]["percent_covered"] >= 66.0
+
+
+def test_devops_patch_path_guard_allows_only_devops_files() -> None:
+    for ok_path in (
+        "Dockerfile",
+        "Dockerfile.prod",
+        ".dockerignore",
+        "docker-compose.yml",
+        ".github/workflows/ci.yml",
+        "k8s/deployment.yaml",
+        "deploy/nginx.conf",
+        ".env.example",
+    ):
+        assert DevOpsPatchFile(path=ok_path, content="x").path == ok_path
+
+    for bad_path in (
+        "src/app.py",
+        ".env",
+        ".env.production",
+        "keys/id.key",
+        ".git/config",
+        "../Dockerfile",
+    ):
+        with pytest.raises(ValueError):
+            DevOpsPatchFile(path=bad_path, content="x")
+
+
+def test_devops_validator_catches_errors_and_passes_hardened_configs(tmp_path: Path) -> None:
+    bad = validate_devops_repository(
+        tmp_path,
+        [
+            DevOpsPatchFile(
+                path="docker-compose.yml",
+                content="services:\n  web:\n    image: nginx:latest\n    privileged: true\n",
+            ),
+            DevOpsPatchFile(
+                path=".github/workflows/ci.yml",
+                content="name: Broken\non: push\npermissions: write-all\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ invalid.expr }\n",
+            ),
+            DevOpsPatchFile(
+                path="k8s/deployment.yaml",
+                content="apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: app\nspec:\n  template:\n    spec:\n      containers:\n        - name: app\n          image: app:latest\n          securityContext:\n            privileged: true\n",
+            ),
+        ],
+        Settings(semgrep_enabled=False),
+    )
+    assert bad["valid"] is False
+    assert bad["errors_count"] >= 3
+
+    good = validate_devops_repository(
+        tmp_path,
+        [
+            DevOpsPatchFile(
+                path="Dockerfile",
+                content=(
+                    "FROM python:3.12-slim\n"
+                    "WORKDIR /app\n"
+                    "COPY requirements.txt .\n"
+                    "RUN pip install --no-cache-dir -r requirements.txt\n"
+                    "COPY . .\n"
+                    "RUN useradd -m appuser\n"
+                    "USER appuser\n"
+                    "CMD [\"python\", \"app.py\"]\n"
+                ),
+            ),
+            DevOpsPatchFile(
+                path="docker-compose.yml",
+                content="services:\n  web:\n    image: nginx:1.27-alpine\n    ports:\n      - '8080:80'\n",
+            ),
+            DevOpsPatchFile(
+                path=".github/workflows/ci.yml",
+                content=(
+                    "name: CI\n"
+                    "on:\n"
+                    "  push:\n"
+                    "    branches: [main]\n"
+                    "permissions:\n"
+                    "  contents: read\n"
+                    "jobs:\n"
+                    "  test:\n"
+                    "    runs-on: ubuntu-latest\n"
+                    "    steps:\n"
+                    "      - uses: actions/checkout@v4\n"
+                    "      - run: echo 'ok'\n"
+                ),
+            ),
+            DevOpsPatchFile(
+                path="k8s/deployment.yaml",
+                content=(
+                    "apiVersion: apps/v1\n"
+                    "kind: Deployment\n"
+                    "metadata:\n"
+                    "  name: app\n"
+                    "spec:\n"
+                    "  template:\n"
+                    "    spec:\n"
+                    "      containers:\n"
+                    "        - name: app\n"
+                    "          image: myorg/app:1.0.0\n"
+                    "          resources:\n"
+                    "            limits:\n"
+                    "              cpu: '500m'\n"
+                    "              memory: '256Mi'\n"
+                    "          readinessProbe:\n"
+                    "            httpGet:\n"
+                    "              path: /health\n"
+                    "              port: 8000\n"
+                ),
+            ),
+        ],
+        Settings(semgrep_enabled=False),
+    )
+    assert good["valid"] is True
+    assert good["errors_count"] == 0

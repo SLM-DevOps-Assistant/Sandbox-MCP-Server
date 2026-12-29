@@ -14,8 +14,10 @@ from app.schemas import (
     RepoToolArgs,
     ToolExecutionRequest,
     ToolExecutionResponse,
+    ValidateDevOpsArgs,
     VerifyPatchArgs,
 )
+from app.services.devops_validator import validate_devops_repository
 from app.services.git_clone import RepoCloneError, cloned_repository
 from app.services.static_analyzer import analyze_repository
 from app.services.test_runner import apply_patch_and_run_tests, run_tests_in_repository
@@ -55,12 +57,22 @@ REGISTERED_TOOLS: list[dict[str, Any]] = [
         ),
         "parameters": VerifyPatchArgs.model_json_schema(),
     },
+    {
+        "name": "validate_devops_configs",
+        "description": (
+            "Clones a GitHub repository into an ephemeral sandbox, optionally overlays proposed "
+            "Dockerfiles, docker-compose files, GitHub Actions workflows, or Kubernetes manifests, "
+            "and validates them using hadolint, actionlint (+ shellcheck), YAML/schema checks, "
+            "and Semgrep IaC security rules."
+        ),
+        "parameters": ValidateDevOpsArgs.model_json_schema(),
+    },
 ]
 
 app = FastAPI(
     title="Sandbox MCP Server",
-    version="1.2.0",
-    description="Isolated multi-language static analysis, test execution, and patch verification MCP server.",
+    version="1.3.0",
+    description="Isolated multi-language static analysis, test execution, patch verification, and DevOps/IaC validation MCP server.",
 )
 
 
@@ -90,7 +102,12 @@ async def execute_tool(
     settings: Settings = Depends(get_settings),
 ) -> ToolExecutionResponse:
     tool_name = request.name.strip()
-    if tool_name not in {"run_static_analysis", "run_repository_tests", "verify_patch_and_tests"}:
+    if tool_name not in {
+        "run_static_analysis",
+        "run_repository_tests",
+        "verify_patch_and_tests",
+        "validate_devops_configs",
+    }:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Unknown tool '{tool_name}'.",
@@ -99,6 +116,8 @@ async def execute_tool(
     try:
         if tool_name == "verify_patch_and_tests":
             args: RepoToolArgs = VerifyPatchArgs.model_validate(request.arguments)
+        elif tool_name == "validate_devops_configs":
+            args = ValidateDevOpsArgs.model_validate(request.arguments)
         else:
             args = RepoToolArgs.model_validate(request.arguments)
     except Exception as exc:
@@ -123,6 +142,13 @@ async def execute_tool(
                     args.files,
                     settings,
                     with_coverage=args.with_coverage,
+                )
+            elif tool_name == "validate_devops_configs":
+                assert isinstance(args, ValidateDevOpsArgs)
+                result = validate_devops_repository(
+                    repo_dir,
+                    args.files,
+                    settings,
                 )
             else:
                 result = run_tests_in_repository(

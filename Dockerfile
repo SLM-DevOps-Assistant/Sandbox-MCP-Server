@@ -21,6 +21,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     maven \
     && rm -rf /var/lib/apt/lists/*
 
+# DevOps & CI/CD linters: shellcheck, hadolint (Dockerfiles), actionlint (GitHub Actions)
+RUN apt-get update && apt-get install -y --no-install-recommends shellcheck \
+    && rm -rf /var/lib/apt/lists/* \
+    && ARCH="$(dpkg --print-architecture)" \
+    && HADOLINT_ARCH="$( [ "$ARCH" = "arm64" ] && echo "arm64" || echo "x86_64" )" \
+    && curl -fsSL "https://github.com/hadolint/hadolint/releases/download/v2.12.0/hadolint-Linux-${HADOLINT_ARCH}" -o /usr/local/bin/hadolint \
+    && chmod +x /usr/local/bin/hadolint \
+    && ACTIONLINT_ARCH="$( [ "$ARCH" = "arm64" ] && echo "arm64" || echo "amd64" )" \
+    && curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_${ACTIONLINT_ARCH}.tar.gz" \
+        | tar -xz -C /usr/local/bin actionlint \
+    && chmod +x /usr/local/bin/actionlint
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 

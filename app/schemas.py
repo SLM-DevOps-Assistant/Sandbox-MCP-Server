@@ -13,6 +13,60 @@ _GITHUB_URL_RE = re.compile(
 )
 _BLOCKED_PATCH_PREFIXES = (".git/", ".github/workflows/")
 _BLOCKED_PATCH_BASENAMES = (".env", ".env.local", ".env.production")
+_ALLOWED_ENV_TEMPLATES = {".env.example", ".env.sample", ".env.template"}
+_DEVOPS_DIRS = {"k8s", "kubernetes", "deploy", "deployment", "infra", "helm", "ops", "nginx"}
+_DEVOPS_EXACT_NAMES = {
+    "dockerfile",
+    ".dockerignore",
+    "docker-compose.yml",
+    "docker-compose.yaml",
+    "compose.yml",
+    "compose.yaml",
+    "nginx.conf",
+    "procfile",
+    "render.yaml",
+    "fly.toml",
+    "makefile",
+    ".env.example",
+    ".env.sample",
+    ".env.template",
+}
+
+
+def is_allowed_devops_path(file_path: str) -> bool:
+    """Allow strictly DevOps/CI/Deployment configs while blocking app source and secret files."""
+    raw = file_path.strip()
+    if not raw or raw.startswith("/") or "\\" in raw:
+        return False
+    posix = PurePosixPath(raw)
+    if posix.is_absolute() or ".." in posix.parts:
+        return False
+
+    lower = raw.lower()
+    name = posix.name.lower()
+
+    if lower == ".git" or lower.startswith(".git/"):
+        return False
+    if name.endswith((".pem", ".key", ".p12", ".pfx", ".jks")) or name.startswith("id_rsa"):
+        return False
+    if (name == ".env" or name.startswith(".env.")) and name not in _ALLOWED_ENV_TEMPLATES:
+        return False
+
+    if name in _DEVOPS_EXACT_NAMES:
+        return True
+    if name.startswith("dockerfile.") or name.endswith(".dockerfile"):
+        return True
+    if (name.startswith("docker-compose.") or name.startswith("compose.")) and name.endswith(
+        (".yml", ".yaml")
+    ):
+        return True
+    if name.startswith("nginx") and name.endswith(".conf"):
+        return True
+    if lower.startswith(".github/workflows/") and lower.endswith((".yml", ".yaml")):
+        return True
+    if posix.parts and posix.parts[0].lower() in _DEVOPS_DIRS:
+        return name.endswith((".yml", ".yaml", ".conf", ".json", ".toml", ".tpl", ".sh"))
+    return False
 
 
 class RepoToolArgs(BaseModel):
@@ -29,7 +83,7 @@ class RepoToolArgs(BaseModel):
     )
     with_coverage: bool = Field(
         default=True,
-        description="When running Python tests, collect line coverage metrics via pytest-cov.",
+        description="Collect line coverage metrics when supported (Python pytest-cov, Java JaCoCo).",
     )
 
     @field_validator("repo_url")
@@ -79,6 +133,25 @@ class PatchFile(BaseModel):
         return cleaned
 
 
+class DevOpsPatchFile(BaseModel):
+    """A proposed DevOps/CI/Deployment file overlaid onto the cloned repo for validation."""
+
+    path: str = Field(..., min_length=1, max_length=256, description="Relative DevOps file path.")
+    content: str = Field(..., description="Full text content of the DevOps config file.")
+
+    @field_validator("path")
+    @classmethod
+    def validate_devops_path(cls, value: str) -> str:
+        cleaned = value.strip().lstrip("/")
+        if not is_allowed_devops_path(cleaned):
+            raise ValueError(
+                f"Refused non-DevOps or protected file path '{value}'. "
+                "Allowed: Dockerfile*, .dockerignore, docker-compose*.yml, "
+                ".github/workflows/*.yml, k8s/**, deploy/**, infra/**, nginx*.conf, .env.example."
+            )
+        return cleaned
+
+
 class VerifyPatchArgs(RepoToolArgs):
     """Arguments accepted by `verify_patch_and_tests`."""
 
@@ -86,6 +159,19 @@ class VerifyPatchArgs(RepoToolArgs):
         default_factory=list,
         max_length=20,
         description="List of proposed test files and/or bug-fix files to overlay before running tests.",
+    )
+
+
+class ValidateDevOpsArgs(RepoToolArgs):
+    """Arguments accepted by `validate_devops_configs`."""
+
+    files: list[DevOpsPatchFile] = Field(
+        default_factory=list,
+        max_length=20,
+        description=(
+            "Optional list of proposed DevOps/CI/Deployment files to overlay before validating. "
+            "Omit or leave empty to audit existing DevOps files in the repository."
+        ),
     )
 
 
