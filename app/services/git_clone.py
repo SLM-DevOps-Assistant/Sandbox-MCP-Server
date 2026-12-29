@@ -17,7 +17,7 @@ class RepoCloneError(RuntimeError):
 
 def sanitized_env(home_dir: str) -> dict[str, str]:
     """Build a minimal subprocess environment with zero host secrets or tokens."""
-    return {
+    env = {
         "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
         "HOME": home_dir,
         "TMPDIR": home_dir,
@@ -26,6 +26,10 @@ def sanitized_env(home_dir: str) -> dict[str, str]:
         "GIT_TERMINAL_PROMPT": "0",
         "SEMGREP_SEND_METRICS": "off",
     }
+    java_home = os.environ.get("JAVA_HOME")
+    if java_home:
+        env["JAVA_HOME"] = java_home
+    return env
 
 
 @contextmanager

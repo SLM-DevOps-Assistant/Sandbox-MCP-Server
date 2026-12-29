@@ -41,8 +41,8 @@ REGISTERED_TOOLS: list[dict[str, Any]] = [
         "name": "run_repository_tests",
         "description": (
             "Clones a GitHub repository into a sanitized sandbox, auto-detects the language/test "
-            "framework (Python, JS/TS, Go, C/C++), executes the test suite with coverage metrics, "
-            "and returns structured pass/fail results."
+            "framework (Python, JS/TS, Go, Java Maven/Gradle, C/C++), executes the test suite "
+            "with coverage metrics, and returns structured pass/fail results."
         ),
         "parameters": RepoToolArgs.model_json_schema(),
     },
@@ -59,7 +59,7 @@ REGISTERED_TOOLS: list[dict[str, Any]] = [
 
 app = FastAPI(
     title="Sandbox MCP Server",
-    version="1.1.0",
+    version="1.2.0",
     description="Isolated multi-language static analysis, test execution, and patch verification MCP server.",
 )
 

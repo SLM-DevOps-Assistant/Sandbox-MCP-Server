@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,11 @@ import pytest
 from app.config import Settings
 from app.schemas import PatchFile, RepoToolArgs
 from app.services.static_analyzer import analyze_repository
-from app.services.test_runner import apply_patch_and_run_tests, run_tests_in_repository
+from app.services.test_runner import (
+    _parse_jacoco_xml,
+    apply_patch_and_run_tests,
+    run_tests_in_repository,
+)
 
 
 def test_repo_url_and_patch_path_validation() -> None:
@@ -97,3 +102,152 @@ def test_no_tests_detected_returns_clean_status(tmp_path: Path) -> None:
     (tmp_path / "README.md").write_text("# Demo\n", encoding="utf-8")
     result = run_tests_in_repository(tmp_path, Settings())
     assert result["status"] == "no_tests_found"
+
+
+def test_parse_jacoco_xml_extracts_line_coverage_and_missing_lines(tmp_path: Path) -> None:
+    xml_file = tmp_path / "jacoco.xml"
+    xml_file.write_text(
+        """<?xml version="1.0" encoding="UTF-8"?>
+<report name="demo">
+  <package name="com/example">
+    <sourcefile name="Pricing.java">
+      <line nr="5" mi="0" ci="3"/>
+      <line nr="8" mi="2" ci="0"/>
+      <line nr="12" mi="0" ci="4"/>
+      <counter type="LINE" missed="1" covered="2"/>
+    </sourcefile>
+  </package>
+</report>
+""",
+        encoding="utf-8",
+    )
+    cov = _parse_jacoco_xml([xml_file])
+    assert cov is not None
+    assert cov["percent_covered"] == 66.7
+    assert cov["covered_lines"] == 2
+    assert cov["num_statements"] == 3
+    assert cov["files"][0]["file"] == "com/example/Pricing.java"
+    assert cov["files"][0]["missing_lines"] == [8]
+
+
+@pytest.mark.skipif(not shutil.which("mvn"), reason="Maven is only installed inside sandbox container")
+def test_java_maven_apply_patch_fixes_failing_test_and_measures_jacoco(tmp_path: Path) -> None:
+    (tmp_path / "pom.xml").write_text(
+        """<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.example</groupId>
+  <artifactId>demo</artifactId>
+  <version>1.0.0</version>
+  <properties>
+    <maven.compiler.source>17</maven.compiler.source>
+    <maven.compiler.target>17</maven.compiler.target>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+  <dependencies>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <version>5.10.2</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <version>3.2.5</version>
+      </plugin>
+    </plugins>
+  </build>
+</project>
+""",
+        encoding="utf-8",
+    )
+    main_dir = tmp_path / "src/main/java/com/example"
+    test_dir = tmp_path / "src/test/java/com/example"
+    main_dir.mkdir(parents=True)
+    test_dir.mkdir(parents=True)
+
+    (main_dir / "Pricing.java").write_text(
+        """package com.example;
+
+public class Pricing {
+    public static double applyDiscount(double price, double pct) {
+        return price * (1.0 + pct / 100.0);
+    }
+
+    public static double add(double a, double b) {
+        return a + b;
+    }
+}
+""",
+        encoding="utf-8",
+    )
+    (test_dir / "PricingTest.java").write_text(
+        """package com.example;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import org.junit.jupiter.api.Test;
+
+class PricingTest {
+    @Test
+    void testApplyDiscount() {
+        assertEquals(80.0, Pricing.applyDiscount(100.0, 20.0), 1e-6);
+    }
+}
+""",
+        encoding="utf-8",
+    )
+
+    baseline = run_tests_in_repository(tmp_path, Settings(), with_coverage=True)
+    assert baseline["detected_stack"] == "java"
+    assert baseline["status"] == "failed"
+
+    patched = apply_patch_and_run_tests(
+        tmp_path,
+        [
+            PatchFile(
+                path="src/main/java/com/example/Pricing.java",
+                content="""package com.example;
+
+public class Pricing {
+    public static double applyDiscount(double price, double pct) {
+        return price * (1.0 - pct / 100.0);
+    }
+
+    public static double add(double a, double b) {
+        return a + b;
+    }
+}
+""",
+            ),
+            PatchFile(
+                path="src/test/java/com/example/PricingTest.java",
+                content="""package com.example;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import org.junit.jupiter.api.Test;
+
+class PricingTest {
+    @Test
+    void testApplyDiscount() {
+        assertEquals(80.0, Pricing.applyDiscount(100.0, 20.0), 1e-6);
+    }
+
+    @Test
+    void testAdd() {
+        assertEquals(5.0, Pricing.add(2.0, 3.0), 1e-6);
+    }
+}
+""",
+            ),
+        ],
+        Settings(),
+        with_coverage=True,
+    )
+    assert patched["detected_stack"] == "java"
+    assert patched["status"] == "passed"
+    assert patched["exit_code"] == 0
+    assert "coverage" in patched
+    assert patched["coverage"]["percent_covered"] >= 66.0

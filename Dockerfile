@@ -2,11 +2,12 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    SEMGREP_SEND_METRICS=off
+    SEMGREP_SEND_METRICS=off \
+    JAVA_CACHE_DIR=/cache/java
 
 WORKDIR /app
 
-# Polyglot toolchains: git, C/C++ (g++, make, cmake), Node.js/npm, Go
+# Polyglot toolchains: git, C/C++ (g++, make, cmake), Node.js/npm, Go, Java (OpenJDK + Maven)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     curl \
@@ -16,6 +17,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     nodejs \
     npm \
     golang-go \
+    default-jdk-headless \
+    maven \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
@@ -23,7 +26,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app/ ./app/
 
-RUN useradd -m -s /bin/bash sandboxuser && chown -R sandboxuser:sandboxuser /app
+RUN useradd -m -s /bin/bash sandboxuser \
+    && mkdir -p /cache/java/m2 /cache/java/gradle \
+    && chown -R sandboxuser:sandboxuser /app /cache/java
 USER sandboxuser
 
 EXPOSE 8083

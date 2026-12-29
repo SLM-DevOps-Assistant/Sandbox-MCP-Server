@@ -17,14 +17,15 @@ class Settings(BaseSettings):
     )
 
     app_name: str = Field(default="Sandbox MCP Server")
-    app_version: str = Field(default="1.0.0")
+    app_version: str = Field(default="1.2.0")
     log_level: str = Field(default="INFO")
 
     # Execution safety limits
     clone_timeout_seconds: int = Field(default=45, ge=5, le=180)
     static_analysis_timeout_seconds: int = Field(default=90, ge=10, le=300)
-    test_install_timeout_seconds: int = Field(default=75, ge=10, le=300)
-    test_run_timeout_seconds: int = Field(default=90, ge=10, le=300)
+    test_install_timeout_seconds: int = Field(default=90, ge=10, le=300)
+    test_run_timeout_seconds: int = Field(default=150, ge=10, le=300)
+    java_cache_dir: str = Field(default="/cache/java")
     max_output_chars: int = Field(default=6000, ge=500, le=30000)
     max_semgrep_findings: int = Field(default=25, ge=1, le=100)
     max_ruff_findings: int = Field(default=20, ge=1, le=100)
