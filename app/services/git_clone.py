@@ -52,7 +52,9 @@ def cloned_repository(
 
         cmd: list[str] = ["git"]
         if auth_token:
-            basic = base64.b64encode(f"x-access-token:{auth_token}".encode()).decode("ascii")
+            # GitLab uses oauth2:<token> while GitHub uses x-access-token:<token>
+            auth_user = "oauth2" if "gitlab.com/" in repo_url.lower() else "x-access-token"
+            basic = base64.b64encode(f"{auth_user}:{auth_token}".encode()).decode("ascii")
             cmd.extend(["-c", f"http.extraheader=AUTHORIZATION: basic {basic}"])
 
         cmd.extend(["clone", "--depth", "1", "--single-branch"])

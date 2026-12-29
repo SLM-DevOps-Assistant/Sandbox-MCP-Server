@@ -45,6 +45,7 @@ def validate_devops_repository(
     all_targets = (
         discovered["dockerfiles"]
         + discovered["workflows"]
+        + discovered["gitlab_ci_files"]
         + discovered["compose_files"]
         + discovered["k8s_manifests"]
     )
@@ -67,6 +68,7 @@ def validate_devops_repository(
     yaml_res = _run_yaml_and_structure_checks(
         repo_root,
         workflows=discovered["workflows"],
+        gitlab_ci_files=discovered["gitlab_ci_files"],
         compose_files=discovered["compose_files"],
         k8s_manifests=discovered["k8s_manifests"],
     )
@@ -116,6 +118,7 @@ def validate_devops_repository(
 def _discover_devops_files(repo_root: Path) -> dict[str, list[Path]]:
     dockerfiles: list[Path] = []
     workflows: list[Path] = []
+    gitlab_ci_files: list[Path] = []
     compose_files: list[Path] = []
     k8s_manifests: list[Path] = []
 
@@ -133,6 +136,8 @@ def _discover_devops_files(repo_root: Path) -> dict[str, list[Path]]:
             dockerfiles.append(path)
         elif rel_str.startswith(".github/workflows/") and name.endswith((".yml", ".yaml")):
             workflows.append(path)
+        elif name == ".gitlab-ci.yml":
+            gitlab_ci_files.append(path)
         elif (
             name in {"docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"}
             or (
@@ -150,6 +155,7 @@ def _discover_devops_files(repo_root: Path) -> dict[str, list[Path]]:
     return {
         "dockerfiles": dockerfiles,
         "workflows": workflows,
+        "gitlab_ci_files": gitlab_ci_files,
         "compose_files": compose_files,
         "k8s_manifests": k8s_manifests,
     }
@@ -300,6 +306,7 @@ def _run_yaml_and_structure_checks(
     repo_root: Path,
     *,
     workflows: list[Path],
+    gitlab_ci_files: list[Path],
     compose_files: list[Path],
     k8s_manifests: list[Path],
 ) -> dict[str, Any]:
@@ -360,6 +367,36 @@ def _run_yaml_and_structure_checks(
                 "warning",
                 "Workflow has no top-level `permissions:` block (recommended: `permissions: { contents: read }`).",
             )
+
+    # 2b. GitLab CI (.gitlab-ci.yml) structural & security checks
+    for gf in gitlab_ci_files:
+        rel = gf.relative_to(repo_root).as_posix()
+        try:
+            doc = yaml.safe_load(gf.read_text(encoding="utf-8"))
+        except yaml.YAMLError as exc:
+            _add(rel, "error", f"Invalid YAML syntax: {exc}")
+            continue
+        if not isinstance(doc, dict) or not doc:
+            _add(rel, "error", "`.gitlab-ci.yml` must be a non-empty YAML mapping.")
+            continue
+        reserved = {
+            "stages", "variables", "default", "include", "workflow", "image",
+            "services", "before_script", "after_script", "cache", "spec",
+        }
+        jobs = [
+            (k, v)
+            for k, v in doc.items()
+            if isinstance(k, str) and not k.startswith(".") and k not in reserved and isinstance(v, dict)
+        ]
+        if not jobs:
+            _add(rel, "error", "`.gitlab-ci.yml` defines no executable CI jobs.")
+        for job_name, job_cfg in jobs:
+            if "script" not in job_cfg and "trigger" not in job_cfg and "extends" not in job_cfg:
+                _add(rel, "error", f"GitLab CI job `{job_name}` is missing a `script:` (or `trigger`/`extends`).")
+            img = job_cfg.get("image")
+            img_name = img if isinstance(img, str) else (img.get("name") if isinstance(img, dict) else "")
+            if isinstance(img_name, str) and img_name.endswith(":latest"):
+                _add(rel, "warning", f"GitLab CI job `{job_name}` uses unpinned `:latest` image ({img_name}).")
 
     # 3. Kubernetes manifests
     for kf in k8s_manifests:

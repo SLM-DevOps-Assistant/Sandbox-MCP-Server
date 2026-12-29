@@ -19,10 +19,13 @@ from app.services.test_runner import (
 
 
 def test_repo_url_and_patch_path_validation() -> None:
-    valid = RepoToolArgs(repo_url="https://github.com/octocat/Hello-World.git", branch="main")
-    assert valid.repo_url == "https://github.com/octocat/Hello-World"
+    valid_gh = RepoToolArgs(repo_url="https://github.com/octocat/Hello-World.git", branch="main")
+    assert valid_gh.repo_url == "https://github.com/octocat/Hello-World"
 
-    with pytest.raises(ValueError, match="Invalid GitHub repository URL"):
+    valid_gl = RepoToolArgs(repo_url="https://gitlab.com/group/sub/project.git", branch="main")
+    assert valid_gl.repo_url == "https://gitlab.com/group/sub/project"
+
+    with pytest.raises(ValueError, match="Invalid Git repository URL"):
         RepoToolArgs(repo_url="http://evil.local/foo/bar")
 
     with pytest.raises(ValueError, match="Invalid git branch"):
@@ -261,6 +264,7 @@ def test_devops_patch_path_guard_allows_only_devops_files() -> None:
         ".dockerignore",
         "docker-compose.yml",
         ".github/workflows/ci.yml",
+        ".gitlab-ci.yml",
         "k8s/deployment.yaml",
         "deploy/nginx.conf",
         ".env.example",

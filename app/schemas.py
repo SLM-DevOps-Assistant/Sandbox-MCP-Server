@@ -8,8 +8,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 
-_GITHUB_URL_RE = re.compile(
-    r"^https://(?:www\.)?github\.com/([A-Za-z0-9_.\-]+)/([A-Za-z0-9_.\-]+)(?:\.git)?/?$"
+_GIT_REPO_URL_RE = re.compile(
+    r"^https://(?:www\.)?(?:github\.com|gitlab\.com)/([A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+)(?:\.git)?/?$"
 )
 _BLOCKED_PATCH_PREFIXES = (".git/", ".github/workflows/")
 _BLOCKED_PATCH_BASENAMES = (".env", ".env.local", ".env.production")
@@ -18,6 +18,7 @@ _DEVOPS_DIRS = {"k8s", "kubernetes", "deploy", "deployment", "infra", "helm", "o
 _DEVOPS_EXACT_NAMES = {
     "dockerfile",
     ".dockerignore",
+    ".gitlab-ci.yml",
     "docker-compose.yml",
     "docker-compose.yaml",
     "compose.yml",
@@ -74,7 +75,7 @@ class RepoToolArgs(BaseModel):
 
     repo_url: str = Field(
         ...,
-        description="GitHub repository HTTPS URL (e.g., https://github.com/owner/repo).",
+        description="GitHub or GitLab repository HTTPS URL (e.g., https://github.com/owner/repo or https://gitlab.com/group/repo).",
     )
     branch: str | None = Field(
         default=None,
@@ -90,10 +91,10 @@ class RepoToolArgs(BaseModel):
     @classmethod
     def validate_github_url(cls, value: str) -> str:
         cleaned = value.strip()
-        if not _GITHUB_URL_RE.match(cleaned):
+        if not _GIT_REPO_URL_RE.match(cleaned):
             raise ValueError(
-                f"Invalid GitHub repository URL: '{value}'. "
-                "Expected https://github.com/<owner>/<repo>."
+                f"Invalid Git repository URL: '{value}'. "
+                "Expected https://github.com/<owner>/<repo> or https://gitlab.com/<group>/<project>."
             )
         return cleaned.rstrip("/").removesuffix(".git")
 
