@@ -86,9 +86,10 @@ def cloned_repository(
                 or "repository not found" in lower
                 or "could not read username" in lower
             ):
+                provider_name = "GitLab" if "gitlab.com/" in repo_url.lower() else "GitHub"
                 raise RepoCloneError(
                     "Repository not found or authentication failed (401/404). "
-                    "If this is a private repository, connect GitHub OAuth."
+                    f"If this is a private repository, connect {provider_name} OAuth."
                 )
             raise RepoCloneError(f"Failed to clone repository: {err[:400]}")
 
