@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -370,3 +372,96 @@ def test_devops_validator_catches_errors_and_passes_hardened_configs(tmp_path: P
     )
     assert good["valid"] is True
     assert good["errors_count"] == 0
+
+
+def test_devops_validator_and_analyzer_error_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.schemas import is_allowed_devops_path
+    from app.services import devops_validator, static_analyzer
+    from app.services.test_runner import _is_node_repo_with_tests, _parse_coverage_json
+
+    assert is_allowed_devops_path("compose.prod.yaml") is True
+    assert is_allowed_devops_path("docker-compose.override.yml") is True
+
+    # Test _is_node_repo_with_tests valid, default placeholder, and invalid JSON
+    node_dir = tmp_path / "node_app"
+    node_dir.mkdir()
+    (node_dir / "package.json").write_text('{"scripts": {"test": "vitest run"}}', encoding="utf-8")
+    assert _is_node_repo_with_tests(node_dir) is True
+    (node_dir / "package.json").write_text(
+        '{"scripts": {"test": "echo \\"Error: no test specified\\""}}', encoding="utf-8"
+    )
+    assert _is_node_repo_with_tests(node_dir) is False
+    (node_dir / "package.json").write_text("{not-json", encoding="utf-8")
+    assert _is_node_repo_with_tests(node_dir) is False
+
+    # Test _parse_coverage_json and _parse_jacoco_xml error handling
+    bad_cov = tmp_path / "bad_cov.json"
+    bad_cov.write_text("{bad", encoding="utf-8")
+    assert _parse_coverage_json(bad_cov, tmp_path) is None
+
+    bad_xml = tmp_path / "bad_jacoco.xml"
+    bad_xml.write_text("<broken", encoding="utf-8")
+    assert _parse_jacoco_xml([bad_xml]) is None
+
+    # Test subprocess error handling in hadolint, actionlint, semgrep, and ruff
+    def _boom(*_args: object, **_kwargs: object) -> object:
+        raise OSError("binary failed")
+
+    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/fake")
+    monkeypatch.setattr(subprocess, "run", _boom)
+
+    df = tmp_path / "Dockerfile"
+    df.write_text("FROM alpine:3.20\n", encoding="utf-8")
+    wf = tmp_path / ".github" / "workflows" / "ci.yml"
+    wf.parent.mkdir(parents=True)
+    wf.write_text("name: CI\n", encoding="utf-8")
+
+    h_res = devops_validator._run_hadolint(tmp_path, [df], {})
+    assert h_res["errors_count"] == 1
+
+    a_res = devops_validator._run_actionlint(tmp_path, [wf], {})
+    assert a_res["errors_count"] == 1
+
+    s_res = devops_validator._run_semgrep_iac(tmp_path, [df], {}, Settings())
+    assert s_res["status"] == "error"
+
+    r_res = static_analyzer._run_ruff(tmp_path, Settings())
+    assert r_res["status"] == "error"
+
+
+def test_execute_tool_error_responses(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi import HTTPException
+
+    from app import main as main_module
+    from app.schemas import ToolExecutionRequest
+
+    # Unknown tool -> 404
+    with pytest.raises(HTTPException) as exc_404:
+        asyncio.run(
+            main_module.execute_tool(
+                ToolExecutionRequest(name="nonexistent", arguments={}),
+                settings=Settings(),
+                authorization=None,
+            )
+        )
+    assert exc_404.value.status_code == 404
+
+    # Unexpected runtime failure -> 500 (covers logger.exception branch)
+    def _fail_clone(*_args: object, **_kwargs: object) -> object:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(main_module, "cloned_repository", _fail_clone)
+    with pytest.raises(HTTPException) as exc_500:
+        asyncio.run(
+            main_module.execute_tool(
+                ToolExecutionRequest(
+                    name="run_static_analysis",
+                    arguments={"repo_url": "https://github.com/octocat/Hello-World"},
+                ),
+                settings=Settings(),
+                authorization=None,
+            )
+        )
+    assert exc_500.value.status_code == 500

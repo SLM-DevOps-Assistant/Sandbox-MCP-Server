@@ -1,0 +1,4 @@
+# False positive: pip vendors pkg_resources metadata from setuptools==70.3.0 in
+# pip/_vendor/vendor.txt, but does NOT vendor setuptools.package_index (CVE-2025-47273).
+# sandbox_mcp requires pip at runtime to install target repository dependencies.
+CVE-2025-47273
