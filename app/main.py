@@ -163,7 +163,7 @@ async def execute_tool(
     except RepoCloneError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except Exception as exc:
-        logger.exception("Sandbox execution failed: %s", exc)
+        logger.exception("Sandbox execution failed")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Sandbox execution failed: {exc}",

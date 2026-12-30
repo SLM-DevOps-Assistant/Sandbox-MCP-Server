@@ -51,7 +51,7 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     maven \
     shellcheck \
     && rm -rf /var/lib/apt/lists/* \
-    && /usr/local/bin/pip install --no-cache-dir --upgrade "setuptools>=78.1.1"
+    && /usr/local/bin/pip install --no-cache-dir --upgrade pip "setuptools>=78.1.1"
 
 COPY --from=python-builder /opt/venv /opt/venv
 COPY --from=tools-fetcher /out/hadolint /out/actionlint /usr/local/bin/
