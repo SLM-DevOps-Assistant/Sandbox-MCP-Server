@@ -427,6 +427,7 @@ def test_devops_validator_and_analyzer_error_paths(
     s_res = devops_validator._run_semgrep_iac(tmp_path, [df], {}, Settings())
     assert s_res["status"] == "error"
 
+    (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
     r_res = static_analyzer._run_ruff(tmp_path, Settings())
     assert r_res["status"] == "error"
 

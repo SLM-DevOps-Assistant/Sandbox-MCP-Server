@@ -216,7 +216,7 @@ def _run_ruff(repo_dir: Path, settings: Settings) -> dict[str, Any]:
 
     try:
         proc = subprocess.run(
-            [ruff_bin, "check", "--output-format", "json", "--no-fix", str(repo_dir)],
+            [ruff_bin, "check", "--no-cache", "--output-format", "json", "--no-fix", str(repo_dir)],
             env=sanitized_env(str(repo_dir.parent)),
             capture_output=True,
             text=True,
