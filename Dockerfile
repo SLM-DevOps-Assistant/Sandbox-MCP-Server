@@ -9,7 +9,7 @@ RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
 COPY requirements.txt .
-RUN pip install --upgrade pip && pip install -r requirements.txt
+RUN pip install --upgrade pip "setuptools>=78.1.1" && pip install -r requirements.txt
 
 # Stage 2: Download pinned DevOps linter binaries (keeps curl/tar out of runtime)
 FROM python:3.12-slim AS tools-fetcher
@@ -38,7 +38,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Polyglot runtimes & linters needed at execution time
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends \
     git \
     ca-certificates \
     build-essential \
@@ -49,7 +50,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     default-jdk-headless \
     maven \
     shellcheck \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && /usr/local/bin/pip install --no-cache-dir --upgrade "setuptools>=78.1.1"
 
 COPY --from=python-builder /opt/venv /opt/venv
 COPY --from=tools-fetcher /out/hadolint /out/actionlint /usr/local/bin/

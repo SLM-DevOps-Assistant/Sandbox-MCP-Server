@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -141,7 +142,7 @@ def _discover_devops_files(repo_root: Path) -> dict[str, list[Path]]:
         elif (
             name in {"docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"}
             or (
-                (name.startswith("docker-compose.") or name.startswith("compose."))
+                name.startswith(("docker-compose.", "compose."))
                 and name.endswith((".yml", ".yaml"))
             )
         ):
@@ -219,7 +220,7 @@ def _run_hadolint(
                         "message": item.get("message", ""),
                     }
                 )
-        except Exception as exc:
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
             errors += 1
             findings.append({"file": rel_path, "level": "error", "message": str(exc)})
 
@@ -269,10 +270,8 @@ def _run_actionlint(
             parsed = json.loads(raw)
             for item in parsed[:40]:
                 filepath = str(item.get("filepath", ""))
-                try:
+                with suppress(OSError, ValueError):
                     filepath = Path(filepath).resolve().relative_to(repo_root).as_posix()
-                except Exception:
-                    pass
                 kind = str(item.get("kind", "error"))
                 # Shellcheck style hints are warnings; workflow schema/expression errors are errors
                 is_warning = kind == "shellcheck" and "info:" in str(item.get("message", "")).lower()
@@ -290,7 +289,7 @@ def _run_actionlint(
                         "message": item.get("message", ""),
                     }
                 )
-    except Exception as exc:
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
         errors += 1
         findings.append({"file": ".github/workflows", "level": "error", "message": str(exc)})
 
@@ -500,7 +499,7 @@ def _run_semgrep_iac(
             check=False,
         )
         data = json.loads(proc.stdout or "{}")
-    except Exception as exc:
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
         return {
             "status": "error",
             "errors_count": 0,
@@ -520,10 +519,8 @@ def _run_semgrep_iac(
         else:
             warnings += 1
         raw_path = str(item.get("path", ""))
-        try:
+        with suppress(OSError, ValueError):
             raw_path = Path(raw_path).resolve().relative_to(repo_root).as_posix()
-        except Exception:
-            pass
         findings.append(
             {
                 "rule_id": item.get("check_id", "unknown"),

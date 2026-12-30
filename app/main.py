@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 
@@ -98,8 +98,8 @@ async def list_tools() -> dict[str, Any]:
 @app.post("/tools/execute", response_model=ToolExecutionResponse)
 async def execute_tool(
     request: ToolExecutionRequest,
-    authorization: str | None = Header(default=None),
-    settings: Settings = Depends(get_settings),
+    settings: Annotated[Settings, Depends(get_settings)],
+    authorization: Annotated[str | None, Header()] = None,
 ) -> ToolExecutionResponse:
     tool_name = request.name.strip()
     if tool_name not in {
@@ -163,7 +163,7 @@ async def execute_tool(
     except RepoCloneError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except Exception as exc:
-        logger.error("Sandbox execution failed: %s", exc, exc_info=True)
+        logger.exception("Sandbox execution failed: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Sandbox execution failed: {exc}",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -18,6 +19,7 @@ from app.schemas import PatchFile
 from app.services.git_clone import sanitized_env
 
 _SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target", ".gradle"}
+logger = logging.getLogger("sandbox_mcp.test_runner")
 _JACOCO_PLUGIN_COORDS = "org.jacoco:jacoco-maven-plugin:0.8.12"
 _PYTEST_SUMMARY_RE = re.compile(
     r"(?:(?P<failed>\d+)\s+failed)?[,\s]*(?:(?P<passed>\d+)\s+passed)?[,\s]*(?:(?P<errors>\d+)\s+error)?"
@@ -171,7 +173,7 @@ def _parse_coverage_json(cov_json_path: Path, repo_dir: Path) -> dict[str, Any] 
             "num_statements": int(totals.get("num_statements", 0)),
             "files": files_summary[:15],
         }
-    except Exception:
+    except (OSError, ValueError, KeyError, TypeError):
         return None
 
 
@@ -277,10 +279,8 @@ def _is_node_repo_with_tests(repo_dir: Path) -> bool:
     try:
         data = json.loads(pkg.read_text(encoding="utf-8"))
         test_script = str(data.get("scripts", {}).get("test", "")).strip()
-        if not test_script or "no test specified" in test_script.lower():
-            return False
-        return True
-    except Exception:
+        return bool(test_script) and "no test specified" not in test_script.lower()
+    except (OSError, ValueError, AttributeError):
         return False
 
 
@@ -463,7 +463,8 @@ def _parse_jacoco_xml(xml_paths: list[Path]) -> dict[str, Any] | None:
         try:
             tree = ET.parse(xml_path)
             root = tree.getroot()
-        except Exception:
+        except (ET.ParseError, OSError) as exc:
+            logger.debug("Skipping unreadable JaCoCo XML %s: %s", xml_path, exc)
             continue
 
         for pkg in root.findall("package"):

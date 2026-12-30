@@ -57,7 +57,7 @@ def is_allowed_devops_path(file_path: str) -> bool:
         return True
     if name.startswith("dockerfile.") or name.endswith(".dockerfile"):
         return True
-    if (name.startswith("docker-compose.") or name.startswith("compose.")) and name.endswith(
+    if name.startswith(("docker-compose.", "compose.")) and name.endswith(
         (".yml", ".yaml")
     ):
         return True

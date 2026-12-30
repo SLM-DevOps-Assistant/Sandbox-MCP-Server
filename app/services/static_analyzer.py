@@ -224,7 +224,7 @@ def _run_ruff(repo_dir: Path, settings: Settings) -> dict[str, Any]:
             check=False,
         )
         raw = json.loads(proc.stdout) if proc.stdout.strip() else []
-    except Exception as exc:
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
         logger.warning("Ruff execution failed: %s", exc)
         return {"status": "error", "message": str(exc), "findings_count": 0, "findings": []}
 
