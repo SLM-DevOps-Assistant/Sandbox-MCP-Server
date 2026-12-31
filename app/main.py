@@ -11,14 +11,17 @@ from fastapi import Depends, FastAPI, Header, HTTPException, status
 
 from app.config import Settings, get_settings
 from app.schemas import (
+    GitRepoArgs,
     RepoToolArgs,
     ToolExecutionRequest,
     ToolExecutionResponse,
+    TrivyScanArgs,
     ValidateDevOpsArgs,
     VerifyPatchArgs,
 )
 from app.services.devops_validator import validate_devops_repository
 from app.services.git_clone import RepoCloneError, cloned_repository
+from app.services.security_scanner import get_trivy_db_status, scan_repository_security
 from app.services.static_analyzer import analyze_repository
 from app.services.test_runner import apply_patch_and_run_tests, run_tests_in_repository
 
@@ -67,6 +70,14 @@ REGISTERED_TOOLS: list[dict[str, Any]] = [
         ),
         "parameters": ValidateDevOpsArgs.model_json_schema(),
     },
+    {
+        "name": "run_trivy_scan",
+        "description": (
+            "Clones a GitHub or GitLab repository into an ephemeral sandbox and runs Trivy "
+            "filesystem security scanning for dependency CVEs, IaC misconfigurations, and exposed secrets."
+        ),
+        "parameters": TrivyScanArgs.model_json_schema(),
+    },
 ]
 
 app = FastAPI(
@@ -95,6 +106,12 @@ async def list_tools() -> dict[str, Any]:
     return {"tools": REGISTERED_TOOLS}
 
 
+@app.get("/trivy/db-status")
+async def trivy_db_status(settings: Annotated[Settings, Depends(get_settings)]) -> dict[str, Any]:
+    """Return cached Trivy vulnerability DB freshness and update timestamp."""
+    return get_trivy_db_status(settings)
+
+
 @app.post("/tools/execute", response_model=ToolExecutionResponse)
 async def execute_tool(
     request: ToolExecutionRequest,
@@ -107,6 +124,7 @@ async def execute_tool(
         "run_repository_tests",
         "verify_patch_and_tests",
         "validate_devops_configs",
+        "run_trivy_scan",
     }:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -114,10 +132,13 @@ async def execute_tool(
         )
 
     try:
+        args: GitRepoArgs
         if tool_name == "verify_patch_and_tests":
-            args: RepoToolArgs = VerifyPatchArgs.model_validate(request.arguments)
+            args = VerifyPatchArgs.model_validate(request.arguments)
         elif tool_name == "validate_devops_configs":
             args = ValidateDevOpsArgs.model_validate(request.arguments)
+        elif tool_name == "run_trivy_scan":
+            args = TrivyScanArgs.model_validate(request.arguments)
         else:
             args = RepoToolArgs.model_validate(request.arguments)
     except Exception as exc:
@@ -150,7 +171,16 @@ async def execute_tool(
                     args.files,
                     settings,
                 )
+            elif tool_name == "run_trivy_scan":
+                assert isinstance(args, TrivyScanArgs)
+                result = scan_repository_security(
+                    repo_dir,
+                    settings,
+                    scanners=list(args.scanners),
+                    skip_db_update=args.skip_db_update,
+                )
             else:
+                assert isinstance(args, RepoToolArgs)
                 result = run_tests_in_repository(
                     repo_dir,
                     settings,

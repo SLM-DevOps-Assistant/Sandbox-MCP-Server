@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -70,8 +70,8 @@ def is_allowed_devops_path(file_path: str) -> bool:
     return False
 
 
-class RepoToolArgs(BaseModel):
-    """Arguments accepted by `run_static_analysis` and `run_repository_tests`."""
+class GitRepoArgs(BaseModel):
+    """Shared validated repository URL and branch arguments for sandbox tools."""
 
     repo_url: str = Field(
         ...,
@@ -81,10 +81,6 @@ class RepoToolArgs(BaseModel):
         default=None,
         max_length=128,
         description="Optional branch or tag name to check out.",
-    )
-    with_coverage: bool = Field(
-        default=True,
-        description="Collect line coverage metrics when supported (Python pytest-cov, Java JaCoCo).",
     )
 
     @field_validator("repo_url")
@@ -109,6 +105,29 @@ class RepoToolArgs(BaseModel):
         if cleaned.startswith("-") or any(ch in cleaned for ch in (" ", ";", "&", "|", "`", "$")):
             raise ValueError(f"Invalid git branch/ref: '{value}'")
         return cleaned
+
+
+class RepoToolArgs(GitRepoArgs):
+    """Arguments accepted by `run_static_analysis` and `run_repository_tests`."""
+
+    with_coverage: bool = Field(
+        default=True,
+        description="Collect line coverage metrics when supported (Python pytest-cov, Java JaCoCo).",
+    )
+
+
+class TrivyScanArgs(GitRepoArgs):
+    """Arguments accepted by `run_trivy_scan`."""
+
+    scanners: list[Literal["vuln", "misconfig", "secret"]] = Field(
+        default_factory=lambda: ["vuln", "misconfig", "secret"],
+        min_length=1,
+        description="Trivy scanner modules to run against the repository filesystem.",
+    )
+    skip_db_update: bool | None = Field(
+        default=None,
+        description="Optional override to skip Trivy DB refresh; defaults to automatic 6-hour cache TTL.",
+    )
 
 
 class PatchFile(BaseModel):
