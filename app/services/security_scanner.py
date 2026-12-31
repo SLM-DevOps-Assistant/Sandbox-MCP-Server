@@ -32,7 +32,7 @@ def _parse_iso_datetime(raw: str | None) -> datetime | None:
     if not cleaned:
         return None
     try:
-        parsed = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(cleaned)
         return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
     except ValueError:
         return None
@@ -268,26 +268,27 @@ def scan_repository_security(
     env["TRIVY_CACHE_DIR"] = str(cache_dir)
     env["TRIVY_NO_PROGRESS"] = "true"
 
-    cmd = [
-        trivy_bin,
-        "fs",
-        "--scanners",
-        ",".join(selected_scanners),
-        "--format",
-        "json",
-        "--quiet",
-        "--cache-dir",
-        str(cache_dir),
-        "--skip-dirs",
-        ".git,node_modules,.venv,venv,__pycache__",
-    ]
-    if should_skip_update:
-        cmd.append("--skip-db-update")
-    cmd.append(".")
-
-    try:
-        proc = subprocess.run(
-            cmd,
+    def _run_trivy(run_scanners: list[str], *, offline: bool) -> subprocess.CompletedProcess[str]:
+        run_cmd = [
+            trivy_bin,
+            "fs",
+            "--scanners",
+            ",".join(run_scanners),
+            "--format",
+            "json",
+            "--quiet",
+            "--cache-dir",
+            str(cache_dir),
+            "--skip-dirs",
+            ".git,node_modules,.venv,venv,__pycache__",
+        ]
+        if should_skip_update or offline:
+            run_cmd.append("--skip-db-update")
+        if offline:
+            run_cmd.append("--offline-scan")
+        run_cmd.append(".")
+        return subprocess.run(
+            run_cmd,
             cwd=str(repo_root),
             env=env,
             capture_output=True,
@@ -295,6 +296,17 @@ def scan_repository_security(
             timeout=settings.trivy_timeout_seconds,
             check=False,
         )
+
+    try:
+        proc = _run_trivy(selected_scanners, offline=False)
+        if proc.returncode != 0 or not proc.stdout.strip():
+            err_msg = (proc.stderr or proc.stdout or "").lower()
+            if "429" in err_msg or "too many requests" in err_msg or "remote maven" in err_msg:
+                logger.warning("Trivy remote registry lookup rate-limited; retrying offline scan.")
+                proc = _run_trivy(selected_scanners, offline=True)
+                if proc.returncode != 0 or not proc.stdout.strip():
+                    fallback_scanners = [s for s in selected_scanners if s != "vuln"] or ["misconfig", "secret"]
+                    proc = _run_trivy(fallback_scanners, offline=True)
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(
             f"Trivy security scan timed out after {settings.trivy_timeout_seconds}s."
