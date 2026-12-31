@@ -46,6 +46,11 @@ def apply_patch_and_run_tests(
             raise ValueError(f"Patch path escapes repository root: '{pf.path}'")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(pf.content, encoding="utf-8")
+        # Clear any stale .pyc cache next to patched Python files (same-second, same-size mtime collision)
+        if target.suffix == ".py":
+            pycache_dir = target.parent / "__pycache__"
+            if pycache_dir.is_dir():
+                shutil.rmtree(pycache_dir, ignore_errors=True)
         applied_paths.append(pf.path)
 
     test_result = run_tests_in_repository(repo_dir, settings, with_coverage=with_coverage)
@@ -217,10 +222,10 @@ def _run_python_tests(
                     f"Details: {_truncate(inst_out, 500)}"
                 )
 
-    test_env = {**env, "PYTHONPATH": str(repo_dir)}
+    test_env = {**env, "PYTHONPATH": str(repo_dir), "PYTHONDONTWRITEBYTECODE": "1"}
     cov_json_path = repo_dir.parent / "coverage.json"
 
-    pytest_cmd = [python_bin, "-m", "pytest", "-q", "--tb=short", "--maxfail=10"]
+    pytest_cmd = [python_bin, "-B", "-m", "pytest", "-q", "--tb=short", "--maxfail=10"]
     cov_enabled = False
     if with_coverage:
         # Check whether pytest-cov is importable in python_bin before passing --cov flags
